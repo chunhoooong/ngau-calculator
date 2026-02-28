@@ -172,6 +172,22 @@
     }
 
     // --- Engine ---
+    // 3 and 6 are flexible: a 3 can score as 3 or 6, a 6 can score as 6 or 3
+    function possibleValues(card) {
+      if (card.rank === 3 || card.rank === 6) return [3, 6];
+      return [cardValue(card)];
+    }
+
+    function valueCombos(cards) {
+      if (cards.length === 0) return [[]];
+      const rest = valueCombos(cards.slice(1));
+      const result = [];
+      for (const val of possibleValues(cards[0])) {
+        for (const combo of rest) result.push([val, ...combo]);
+      }
+      return result;
+    }
+
     function combinations3(cards) {
       const result = [];
       for (let i = 0; i < 5; i++)
@@ -195,34 +211,79 @@
     }
 
     function evaluateSplit(oxGroup, handGroup) {
-      const oxSum = oxGroup.reduce((sum, c) => sum + cardValue(c), 0);
-      if (oxSum % 10 !== 0) return null;
+      // Try all value combos for the ox group to find a valid ox
+      const oxCombos = valueCombos(oxGroup);
+      let validOxValues = null;
 
+      for (const values of oxCombos) {
+        const sum = values.reduce((a, b) => a + b, 0);
+        if (sum % 10 === 0) { validOxValues = values; break; }
+      }
+      if (!validOxValues) return null;
+
+      const oxSum = validOxValues.reduce((a, b) => a + b, 0);
       const [a, b] = handGroup;
-      const handSum = cardValue(a) + cardValue(b);
 
+      // Ngau Tonku: Ace of Spades + face card
       const isAceSpadePlusFace =
         (a.isAceOfSpades && b.rank >= 11 && b.rank <= 13) ||
         (b.isAceOfSpades && a.rank >= 11 && a.rank <= 13);
 
       if (isAceSpadePlusFace) {
-        return { type: "ngau-tonku", displayName: "Ngau Tonku", points: 5, oxGroup, handGroup, oxSum, handSum };
+        const handVals = [cardValue(a), cardValue(b)];
+        return { type: "ngau-tonku", displayName: "Ngau Tonku", points: 5,
+          oxGroup, handGroup, oxSum, oxValues: validOxValues,
+          handSum: handVals[0] + handVals[1], handValues: handVals };
       }
 
-      if (a.rank === b.rank) {
-        return { type: "double-ox", displayName: `Double Ox ${cardValue(a)}`, points: 2, oxGroup, handGroup, oxSum, handSum };
+      // Try all value combos for hand group to find best hand
+      const handCombos = valueCombos(handGroup);
+      let bestHand = null;
+
+      for (const handVals of handCombos) {
+        const handSum = handVals[0] + handVals[1];
+        let hand;
+
+        // Double Ox: legitimate pair (same rank, or 3+6) AND matching values
+        const isPair = a.rank === b.rank ||
+          ((a.rank === 3 || a.rank === 6) && (b.rank === 3 || b.rank === 6));
+        if (isPair && handVals[0] === handVals[1]) {
+          hand = { type: "double-ox", displayName: `Double Ox ${handVals[0]}`, points: 2,
+            oxGroup, handGroup, oxSum, oxValues: validOxValues,
+            handSum, handValues: handVals };
+        } else {
+          const oxValue = handSum % 10 === 0 ? 10 : handSum % 10;
+          hand = { type: "single-ox", displayName: `Single Ox ${oxValue}`, points: 1,
+            oxGroup, handGroup, oxSum, oxValues: validOxValues,
+            handSum, handValues: handVals };
+        }
+
+        if (!bestHand) { bestHand = hand; continue; }
+        if (isBetter(hand, bestHand)) bestHand = hand;
       }
 
-      const oxValue = handSum % 10 === 0 ? 10 : handSum % 10;
-      return { type: "single-ox", displayName: `Single Ox ${oxValue}`, points: 1, oxGroup, handGroup, oxSum, handSum };
+      return bestHand;
+    }
+
+    function isBetter(a, b) {
+      const rA = handRank(a.type), rB = handRank(b.type);
+      if (rA !== rB) return rA > rB;
+      if (a.type === "single-ox") {
+        const valA = a.handSum % 10 === 0 ? 10 : a.handSum % 10;
+        const valB = b.handSum % 10 === 0 ? 10 : b.handSum % 10;
+        return valA > valB;
+      }
+      if (a.type === "double-ox") return a.handValues[0] > b.handValues[0];
+      return false;
     }
 
     function evaluateHand(cards) {
       if (cards.every(c => c.rank >= 10)) {
+        const vals = cards.map(c => cardValue(c));
         return {
           type: "five-dukes", displayName: "Five Dukes", points: 10,
-          oxGroup: [], handGroup: cards, oxSum: 0,
-          handSum: cards.reduce((sum, c) => sum + cardValue(c), 0),
+          oxGroup: [], handGroup: cards, oxSum: 0, oxValues: [],
+          handSum: vals.reduce((a, b) => a + b, 0), handValues: vals,
         };
       }
 
@@ -232,23 +293,15 @@
       for (const [oxGroup, handGroup] of combos) {
         const hand = evaluateSplit(oxGroup, handGroup);
         if (!hand) continue;
-
         if (!best) { best = hand; continue; }
-
-        const bestR = handRank(best.type);
-        const handR = handRank(hand.type);
-
-        if (handR > bestR) {
-          best = hand;
-        } else if (handR === bestR && hand.type === "single-ox") {
-          const bestVal = best.handSum % 10 === 0 ? 10 : best.handSum % 10;
-          const handVal = hand.handSum % 10 === 0 ? 10 : hand.handSum % 10;
-          if (handVal > bestVal) best = hand;
-        }
+        if (isBetter(hand, best)) best = hand;
       }
 
       if (!best) {
-        return { type: "no-ox", displayName: "No Ox", points: 0, oxGroup: [], handGroup: cards, oxSum: 0, handSum: 0 };
+        const vals = cards.map(c => cardValue(c));
+        return { type: "no-ox", displayName: "No Ox", points: 0,
+          oxGroup: [], handGroup: cards, oxSum: 0, oxValues: [],
+          handSum: 0, handValues: vals };
       }
       return best;
     }
@@ -271,8 +324,8 @@
       if (!showSplit) {
         html += renderCardsRow(hand.handGroup);
       } else {
-        const oxSumLabel = hand.oxGroup.map(c => cardValue(c)).join(" + ") + " = " + hand.oxSum;
-        const handSumLabel = hand.handGroup.map(c => cardValue(c)).join(" + ") + " = " + hand.handSum;
+        const oxSumLabel = hand.oxValues.join(" + ") + " = " + hand.oxSum;
+        const handSumLabel = hand.handValues.join(" + ") + " = " + hand.handSum;
 
         html += `<div class="split-row">
           <div class="card-group">
