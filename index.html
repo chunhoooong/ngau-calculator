@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ngau Calculator</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #09090b;
+      color: #fff;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2rem;
+      padding: 1rem;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    h1 {
+      font-size: 2.25rem;
+      font-weight: 700;
+    }
+
+    form {
+      display: flex;
+      gap: 0.75rem;
+      width: 100%;
+      max-width: 28rem;
+    }
+
+    input[type="text"] {
+      flex: 1;
+      padding: 0.75rem 1rem;
+      background: #27272a;
+      border: 1px solid #3f3f46;
+      border-radius: 0.5rem;
+      color: #fff;
+      font-size: 1.125rem;
+      outline: none;
+    }
+
+    input[type="text"]::placeholder { color: #71717a; }
+    input[type="text"]:focus { border-color: #71717a; }
+
+    button {
+      padding: 0.75rem 1.5rem;
+      background: #fff;
+      color: #000;
+      font-weight: 600;
+      border: none;
+      border-radius: 0.5rem;
+      cursor: pointer;
+      font-size: 1rem;
+    }
+
+    button:hover { background: #e4e4e7; }
+
+    .error { color: #f87171; font-size: 0.875rem; }
+
+    .result { display: flex; flex-direction: column; align-items: center; gap: 1.5rem; }
+
+    .hand-name {
+      font-size: 1.875rem;
+      font-weight: 700;
+    }
+
+    .hand-name.five-dukes { color: #facc15; }
+    .hand-name.ngau-tonku { color: #c084fc; }
+    .hand-name.double-ox { color: #60a5fa; }
+    .hand-name.single-ox { color: #4ade80; }
+    .hand-name.no-ox { color: #a1a1aa; }
+
+    .cards-row { display: flex; gap: 0.5rem; }
+
+    .split-row {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+    }
+
+    .card-group {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .card {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 4rem;
+      height: 6rem;
+      background: #fff;
+      border-radius: 0.5rem;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+      border: 1px solid #e4e4e7;
+    }
+
+    .card span {
+      font-size: 1.5rem;
+      font-weight: 700;
+      color: #18181b;
+    }
+
+    .divider {
+      width: 1px;
+      height: 5rem;
+      background: #3f3f46;
+    }
+
+    .sum-label {
+      font-size: 0.875rem;
+      color: #a1a1aa;
+    }
+  </style>
+</head>
+<body>
+  <h1>Ngau Calculator</h1>
+
+  <form id="calc-form">
+    <input type="text" id="card-input" placeholder="e.g. 3 5 J 10 K" autofocus>
+    <button type="submit">Calculate</button>
+  </form>
+
+  <p id="error" class="error" hidden></p>
+  <div id="result" class="result" hidden></div>
+
+  <script>
+    // --- Parser ---
+    const RANK_MAP = {
+      A: { rank: 1, label: "A" },
+      "2": { rank: 2, label: "2" },
+      "3": { rank: 3, label: "3" },
+      "4": { rank: 4, label: "4" },
+      "5": { rank: 5, label: "5" },
+      "6": { rank: 6, label: "6" },
+      "7": { rank: 7, label: "7" },
+      "8": { rank: 8, label: "8" },
+      "9": { rank: 9, label: "9" },
+      "10": { rank: 10, label: "10" },
+      J: { rank: 11, label: "J" },
+      Q: { rank: 12, label: "Q" },
+      K: { rank: 13, label: "K" },
+    };
+
+    function cardValue(card) {
+      return card.rank >= 10 ? 10 : card.rank;
+    }
+
+    function parseCards(input) {
+      const tokens = input.trim().split(/\s+/).filter(Boolean);
+      if (tokens.length !== 5) return { error: "Enter exactly 5 cards" };
+
+      const cards = [];
+      for (const token of tokens) {
+        const upper = token.toUpperCase();
+        if (upper === "AS") {
+          cards.push({ rank: 1, isAceOfSpades: true, label: "A\u2660" });
+          continue;
+        }
+        const mapped = RANK_MAP[upper];
+        if (!mapped) return { error: `Invalid card: "${token}"` };
+        cards.push({ rank: mapped.rank, isAceOfSpades: false, label: mapped.label });
+      }
+      return { cards };
+    }
+
+    // --- Engine ---
+    function combinations3(cards) {
+      const result = [];
+      for (let i = 0; i < 5; i++)
+        for (let j = i + 1; j < 5; j++)
+          for (let k = j + 1; k < 5; k++) {
+            const oxGroup = [cards[i], cards[j], cards[k]];
+            const handGroup = cards.filter((_, idx) => idx !== i && idx !== j && idx !== k);
+            result.push([oxGroup, handGroup]);
+          }
+      return result;
+    }
+
+    function handRank(type) {
+      switch (type) {
+        case "five-dukes": return 5;
+        case "ngau-tonku": return 4;
+        case "double-ox": return 3;
+        case "single-ox": return 2;
+        case "no-ox": return 1;
+      }
+    }
+
+    function evaluateSplit(oxGroup, handGroup) {
+      const oxSum = oxGroup.reduce((sum, c) => sum + cardValue(c), 0);
+      if (oxSum % 10 !== 0) return null;
+
+      const [a, b] = handGroup;
+      const handSum = cardValue(a) + cardValue(b);
+
+      const isAceSpadePlusFace =
+        (a.isAceOfSpades && b.rank >= 11 && b.rank <= 13) ||
+        (b.isAceOfSpades && a.rank >= 11 && a.rank <= 13);
+
+      if (isAceSpadePlusFace) {
+        return { type: "ngau-tonku", displayName: "Ngau Tonku", points: 5, oxGroup, handGroup, oxSum, handSum };
+      }
+
+      if (a.rank === b.rank) {
+        return { type: "double-ox", displayName: `Double Ox ${cardValue(a)}`, points: 2, oxGroup, handGroup, oxSum, handSum };
+      }
+
+      const oxValue = handSum % 10 === 0 ? 10 : handSum % 10;
+      return { type: "single-ox", displayName: `Single Ox ${oxValue}`, points: 1, oxGroup, handGroup, oxSum, handSum };
+    }
+
+    function evaluateHand(cards) {
+      if (cards.every(c => c.rank >= 10)) {
+        return {
+          type: "five-dukes", displayName: "Five Dukes", points: 10,
+          oxGroup: [], handGroup: cards, oxSum: 0,
+          handSum: cards.reduce((sum, c) => sum + cardValue(c), 0),
+        };
+      }
+
+      const combos = combinations3(cards);
+      let best = null;
+
+      for (const [oxGroup, handGroup] of combos) {
+        const hand = evaluateSplit(oxGroup, handGroup);
+        if (!hand) continue;
+
+        if (!best) { best = hand; continue; }
+
+        const bestR = handRank(best.type);
+        const handR = handRank(hand.type);
+
+        if (handR > bestR) {
+          best = hand;
+        } else if (handR === bestR && hand.type === "single-ox") {
+          const bestVal = best.handSum % 10 === 0 ? 10 : best.handSum % 10;
+          const handVal = hand.handSum % 10 === 0 ? 10 : hand.handSum % 10;
+          if (handVal > bestVal) best = hand;
+        }
+      }
+
+      if (!best) {
+        return { type: "no-ox", displayName: "No Ox", points: 0, oxGroup: [], handGroup: cards, oxSum: 0, handSum: 0 };
+      }
+      return best;
+    }
+
+    // --- Rendering ---
+    function renderCard(card) {
+      return `<div class="card"><span>${card.label}</span></div>`;
+    }
+
+    function renderCardsRow(cards) {
+      return `<div class="cards-row">${cards.map(renderCard).join("")}</div>`;
+    }
+
+    function renderResult(hand) {
+      const el = document.getElementById("result");
+      const showSplit = hand.type !== "five-dukes" && hand.type !== "no-ox";
+
+      let html = `<div class="hand-name ${hand.type}">${hand.displayName}</div>`;
+
+      if (!showSplit) {
+        html += renderCardsRow(hand.handGroup);
+      } else {
+        const oxSumLabel = hand.oxGroup.map(c => cardValue(c)).join(" + ") + " = " + hand.oxSum;
+        const handSumLabel = hand.handGroup.map(c => cardValue(c)).join(" + ") + " = " + hand.handSum;
+
+        html += `<div class="split-row">
+          <div class="card-group">
+            ${renderCardsRow(hand.oxGroup)}
+            <span class="sum-label">${oxSumLabel}</span>
+          </div>
+          <div class="divider"></div>
+          <div class="card-group">
+            ${renderCardsRow(hand.handGroup)}
+            <span class="sum-label">${handSumLabel}</span>
+          </div>
+        </div>`;
+      }
+
+      el.innerHTML = html;
+      el.hidden = false;
+    }
+
+    // --- Form handler ---
+    document.getElementById("calc-form").addEventListener("submit", function(e) {
+      e.preventDefault();
+      const errorEl = document.getElementById("error");
+      const resultEl = document.getElementById("result");
+      errorEl.hidden = true;
+      resultEl.hidden = true;
+
+      const input = document.getElementById("card-input").value;
+      const parsed = parseCards(input);
+
+      if (parsed.error) {
+        errorEl.textContent = parsed.error;
+        errorEl.hidden = false;
+        return;
+      }
+
+      const hand = evaluateHand(parsed.cards);
+      renderResult(hand);
+    });
+  </script>
+</body>
+</html>
